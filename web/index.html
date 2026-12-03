@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BTC Futures AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <div class="brand">
+      <div class="logo">₿</div>
+      <div class="brand-text"><strong>BTC Futures AI</strong><span id="inst" class="muted sm">OKX · BTC-USDT-SWAP</span></div>
+    </div>
+    <div class="ticker">
+      <div class="price-block"><span id="price" class="mono price">—</span><span id="chg" class="mono">—</span></div>
+      <div class="kv"><span>Funding (8h)</span><b id="funding" class="mono">—</b></div>
+      <div class="kv"><span>Open Interest</span><b id="oi" class="mono">—</b></div>
+      <div class="kv"><span>Long/Short</span><b id="ls" class="mono">—</b></div>
+      <div class="kv"><span>Cao / Thấp 24h</span><b id="hl24" class="mono">—</b></div>
+    </div>
+    <div class="badges">
+      <span class="pill"><span id="ws-dot" class="dot"></span><span id="ws-text">Đang kết nối…</span></span>
+      <span class="pill" id="ai-pill">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4z"/></svg>
+        <span id="ai-text">—</span>
+      </span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap main">
+  <div class="row">
+    <section class="card chart-card" aria-labelledby="chart-h">
+      <div class="card-head">
+        <div class="title"><span class="num">01</span><h2 id="chart-h">Biểu đồ nến</h2></div>
+        <div class="tabs" role="tablist" aria-label="Khung thời gian" id="tf-tabs">
+          <button role="tab" data-bar="5m">5m</button>
+          <button role="tab" data-bar="15m">15m</button>
+          <button role="tab" data-bar="1H">1H</button>
+          <button role="tab" data-bar="4H">4H</button>
+          <button role="tab" data-bar="1D">1D</button>
+        </div>
+      </div>
+      <div class="chips mono">
+        <span class="chip amber">EMA20 <b id="ind-ema">—</b></span>
+        <span class="chip">EMA50 <b id="ind-ema50">—</b></span>
+        <span class="chip">RSI(14) <b id="ind-rsi">—</b></span>
+        <span class="chip muted-chip">Đường kẻ trên biểu đồ = điểm vào / TP / SL của lệnh giả lập đang mở</span>
+      </div>
+      <div id="chart" class="chart"></div>
+    </section>
+
+    <section class="card macro-card" aria-labelledby="macro-h">
+      <div class="card-head">
+        <div class="title"><span class="num">02</span><h2 id="macro-h">Nhận định vĩ mô</h2></div>
+        <button class="btn ghost sm-btn" id="btn-macro" type="button">Làm mới</button>
+      </div>
+      <div class="gauge-box">
+        <div class="gauge-top">
+          <span id="bias" class="bias">—</span>
+          <span class="mono score"><span id="score">—</span><small>/100</small></span>
+        </div>
+        <div class="gauge"><div id="gauge-mark" class="gauge-mark"></div></div>
+        <div class="gauge-labels"><span>Giảm mạnh</span><span>Trung lập</span><span>Tăng mạnh</span></div>
+        <p id="macro-summary" class="summary">Đang tải…</p>
+        <span id="macro-meta" class="muted sm"></span>
+      </div>
+      <ul id="factors" class="factors"></ul>
+      <details class="news">
+        <summary>Tin tức đầu vào (<span id="news-count">0</span>)</summary>
+        <ul id="headlines"></ul>
+      </details>
+    </section>
+  </div>
+
+  <section class="card" aria-labelledby="strat-h">
+    <div class="card-head">
+      <div class="title"><span class="num">03</span><h2 id="strat-h">Chiến thuật Futures đề xuất</h2></div>
+      <div class="head-right">
+        <span id="strat-meta" class="muted sm"></span>
+        <button class="btn" id="btn-strat" type="button">Phân tích lại</button>
+      </div>
+    </div>
+    <p id="market-view" class="market-view"></p>
+    <div id="strategies" class="strat-grid"></div>
+    <div class="log-box">
+      <div class="log-head">
+        <h3>Nhật ký phân tích</h3>
+        <span class="muted sm">Mỗi lần AI phân tích: vào lệnh hay không, và vì sao — theo từng khung</span>
+      </div>
+      <div id="runs" class="runs"><p class="empty">Chưa có lần phân tích nào.</p></div>
+      <button class="btn ghost sm-btn" id="btn-more-runs" type="button" hidden>Xem thêm</button>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="pnl-h">
+    <div class="card-head">
+      <div class="title"><span class="num">04</span><h2 id="pnl-h">Nếu nghe theo AI: lời hay lỗ?</h2></div>
+      <span id="paper-cfg" class="muted sm"></span>
+    </div>
+    <form id="cap-form" class="cap-form" novalidate>
+      <div class="cap-title"><b>Thiết lập vốn</b><span class="muted sm">Nhập giống tài khoản thật để so sánh</span></div>
+      <div class="cap-fields">
+        <label class="field"><span>Vốn ban đầu (USDT)</span>
+          <input id="f-capital" name="capital" type="number" inputmode="decimal" min="1" step="any" required></label>
+        <label class="field"><span>Cách tính tiền mỗi lệnh</span>
+          <select id="f-sizing" name="sizing_mode">
+            <option value="risk">AI đề xuất theo rủi ro</option>
+            <option value="fixed">Cố định</option>
+          </select></label>
+        <label class="field" id="risk-field"><span>Rủi ro tối đa mỗi lệnh (% vốn)</span>
+          <input id="f-risk" name="max_risk_pct" type="number" inputmode="decimal" min="0.1" max="20" step="0.1" required>
+          <small id="f-risk-hint" class="muted"></small></label>
+        <label class="field"><span id="f-margin-label">Tiền mỗi lệnh (USDT ký quỹ)</span>
+          <input id="f-margin" name="margin" type="number" inputmode="decimal" min="1" step="any" required>
+          <small id="f-margin-hint" class="muted"></small></label>
+        <label class="field"><span>Đòn bẩy tối đa</span>
+          <input id="f-lev" name="max_leverage" type="number" inputmode="numeric" min="1" max="125" step="1" required></label>
+      </div>
+      <div class="cap-actions">
+        <label class="check"><input id="f-reset" type="checkbox"> Xoá lịch sử giả lập và bắt đầu lại từ số vốn này</label>
+        <button class="btn" type="submit" id="btn-save">Lưu</button>
+      </div>
+    </form>
+    <div class="stats" id="stats"></div>
+    <div class="equity-box">
+      <div class="equity-head"><span>Đường vốn (equity) theo các lệnh đã đóng</span><span id="eq-range" class="mono"></span></div>
+      <div id="equity" class="equity"></div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Đóng lúc</th><th>Chiến thuật</th><th>Nguồn</th><th>Hướng</th>
+            <th class="r">Vào</th><th class="r">Ra</th><th class="r">Đòn bẩy</th>
+            <th class="r">PnL</th><th class="r">% ký quỹ</th><th>Kết quả</th>
+          </tr>
+        </thead>
+        <tbody id="trades"><tr><td colspan="10" class="empty">Chưa có lệnh nào được đóng.</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <p class="disclaimer">Công cụ thử nghiệm, không phải lời khuyên đầu tư. Chiến thuật do AI sinh ra có thể sai; giao dịch futures dùng đòn bẩy có thể mất toàn bộ ký quỹ. Phần lời/lỗ là giả lập (paper trading), không đặt lệnh thật.</p>
+</main>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>

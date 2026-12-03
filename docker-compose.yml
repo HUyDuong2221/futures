@@ -1,0 +1,14 @@
+services:
+  btc-futures-ai:
+    build: .
+    image: btc-futures-ai:latest
+    container_name: btc-futures-ai
+    env_file: .env
+    ports:
+      - "8000:8000"
+    volumes:
+      - btc_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  btc_data:

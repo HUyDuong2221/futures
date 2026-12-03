@@ -1,7 +1,17 @@
+# secrets
+.env
+.env.local
+
+# runtime data
+data/
+*.log
+
+# python
+__pycache__/
+*.pyc
+
+# misc
+.DS_Store
 target/
 frontend/node_modules/
 frontend/dist/
-.env
-.env.local
-*.log
-.DS_Store

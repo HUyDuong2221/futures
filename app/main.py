@@ -1,0 +1,100 @@
+import asyncio
+import json
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from .config import BARS
+from .hub import hub
+from .schemas import SettingsIn
+from .services import Services
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s")
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+
+svc: Services | None = None
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global svc
+    svc = Services()
+    await svc.start()
+    yield
+    await svc.stop()
+
+
+app = FastAPI(title="BTC Futures AI", lifespan=lifespan)
+
+
+@app.get("/api/health")
+async def health():
+    return {"ok": True, "ws": hub.ws_status, "price": hub.price}
+
+
+@app.get("/api/candles")
+async def candles(bar: str = "1H"):
+    if bar not in BARS:
+        raise HTTPException(400, f"bar phải là một trong {BARS}")
+    return {"bar": bar, "candles": hub.candles[bar]}
+
+
+@app.get("/api/analyses")
+async def analyses(limit: int = 50, before_id: int | None = None):
+    return {"runs": svc.db.list_runs(max(1, min(limit, 200)), before_id)}
+
+
+@app.get("/api/state")
+async def state():
+    return svc.build_state()
+
+
+@app.post("/api/settings")
+async def save_settings(body: SettingsIn):
+    res = await svc.update_settings(body.capital, body.margin, body.max_leverage,
+                                    body.sizing_mode, body.max_risk_pct, body.reset)
+    return JSONResponse(res, status_code=200 if res["ok"] else 400)
+
+
+@app.post("/api/strategies/refresh")
+async def refresh_strategies():
+    left = svc.cooldown_left("strategy")
+    if left or svc.strat_lock.locked():
+        return JSONResponse({"ok": False, "message": f"Vui lòng đợi {left or 'vài'} giây nữa"}, status_code=429)
+    asyncio.create_task(svc.run_strategies("manual"))
+    return {"ok": True, "message": "Đang phân tích lại chiến thuật…"}
+
+
+@app.post("/api/macro/refresh")
+async def refresh_macro():
+    left = svc.cooldown_left("macro")
+    if left or svc.macro_lock.locked():
+        return JSONResponse({"ok": False, "message": f"Vui lòng đợi {left or 'vài'} giây nữa"}, status_code=429)
+
+    async def job():
+        await svc.run_macro()
+        await svc.run_strategies("macro-refresh")
+
+    asyncio.create_task(job())
+    return {"ok": True, "message": "Đang cập nhật tin tức & nhận định vĩ mô…"}
+
+
+@app.websocket("/ws")
+async def ws_endpoint(ws: WebSocket):
+    await ws.accept()
+    hub.clients.add(ws)
+    try:
+        await ws.send_text(json.dumps(svc.build_state()))
+        while True:
+            await ws.receive_text()
+    except WebSocketDisconnect:
+        pass
+    finally:
+        hub.clients.discard(ws)
+
+
+app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")

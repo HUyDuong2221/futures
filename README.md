@@ -1,0 +1,66 @@
+# BTC Futures AI
+
+Webapp phân tích giá BTC (OKX) + nhận định vĩ mô bằng Gemini → đề xuất chiến thuật futures → giả lập lời/lỗ nếu làm theo.
+
+## Chạy trên Docker (WSL)
+
+```bash
+cd /mnt/c/Users/ADMIN/Documents/futures
+cp .env.example .env          # rồi điền GEMINI_API_KEY
+docker compose up -d --build
+docker logs -f btc-futures-ai
+```
+
+Mở http://localhost:8000
+
+Sau khi sửa `.env`: `docker compose up -d` (tự tạo lại container).
+Xoá dữ liệu giả lập: `docker compose down -v`.
+
+## Chức năng
+
+| # | Chức năng | Nguồn |
+|---|-----------|-------|
+| 1 | Biểu đồ nến 5m/15m/1H/4H/1D realtime, EMA20/50, RSI | OKX REST + WebSocket (công khai, không cần key) |
+| 2 | Nhận định vĩ mô 0–100 + các yếu tố tăng/giảm | Tin RSS (CoinDesk, Cointelegraph, Decrypt, Google News) → Gemini, mỗi 30 phút |
+| 3 | Chiến thuật futures (vùng vào, TP1/TP2, SL, đòn bẩy, độ tin cậy, lý do) | Vĩ mô + chỉ báo 5 khung → Gemini, mỗi khi nến 15m đóng |
+| 4 | Lời/lỗ nếu làm theo AI | Giả lập theo giá realtime: khớp khi giá chạm vùng vào, TP1 chốt 50% rồi dời SL về hoà vốn, TP2 chốt hết, tính phí & thanh lý |
+
+Không có `GEMINI_API_KEY` → app vẫn chạy, chiến thuật được tạo bằng bộ quy tắc kỹ thuật (EMA/ATR).
+Nếu Gemini lỗi hoặc hết quota → tự dùng bộ quy tắc cho lượt đó.
+
+## Cấu trúc
+
+```
+app/
+  main.py              FastAPI: REST, WebSocket /ws, phục vụ web/
+  services.py          Điều phối luồng dữ liệu, lịch chạy AI
+  hub.py               Trạng thái bộ nhớ + đẩy dữ liệu tới trình duyệt
+  okx/rest.py, ws.py   OKX API
+  analysis/
+    indicators.py      EMA, RSI, MACD, ATR
+    news.py            Thu thập tin RSS
+    gemini.py          Gọi Gemini REST, nhận JSON
+    macro_ai.py        Chức năng 2
+    strategy_ai.py     Chức năng 3 + kiểm tra logic giá + bộ quy tắc dự phòng
+  paper/engine.py      Chức năng 4 (giả lập lệnh)
+  paper/stats.py       Win rate, profit factor, drawdown, đường vốn
+  db.py                SQLite (volume btc_data)
+web/                   index.html, app.js (lightweight-charts), styles.css
+```
+
+## API
+
+- `GET /api/candles?bar=1H` · `GET /api/state` · `GET /api/health`
+- `POST /api/strategies/refresh` (giãn cách 60s) · `POST /api/macro/refresh` (giãn cách 120s)
+
+## Model Gemini
+
+Mặc định `gemini-3.5-flash-lite`, dự phòng `gemini-flash-lite-latest`, `gemini-3.1-flash-lite`.
+Google hay khai tử model cũ với tài khoản mới (lỗi 404) — khi đó đổi `GEMINI_MODEL` trong `.env`.
+
+## Hạn mức Gemini free
+
+Mặc định ~2 lượt/30 phút (vĩ mô) + 4 lượt/giờ (chiến thuật) ≈ 150 lượt/ngày.
+Nếu gặp lỗi 429, tăng `MACRO_INTERVAL_MIN` / `STRATEGY_INTERVAL_MIN` trong `.env`.
+
+> Công cụ thử nghiệm, không phải lời khuyên đầu tư.
