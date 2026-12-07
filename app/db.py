@@ -46,6 +46,9 @@ class DB:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
+        # tăng mỗi khi bảng strategies đổi -> làm mất hiệu lực cache (chỉ 1 tiến trình ghi nên đủ chính xác)
+        self.version = 0
+        self._memo: dict = {}
         self.conn.executescript(SCHEMA)
         cols = {r[1] for r in self.conn.execute("PRAGMA table_info(strategies)")}
         if "entry_type" not in cols:
@@ -54,6 +57,16 @@ class DB:
             if col not in cols:
                 self.conn.execute(f"ALTER TABLE strategies ADD COLUMN {col} REAL")
         self.conn.commit()
+
+    def memo(self, name: str, fn, extra=()):
+        """Cache kết quả `fn()` cho tới khi dữ liệu strategies đổi (hoặc `extra` đổi)."""
+        key = (self.version, extra)
+        hit = self._memo.get(name)
+        if hit and hit[0] == key:
+            return hit[1]
+        val = fn()
+        self._memo[name] = (key, val)
+        return val
 
     def _q(self, sql: str, args=()) -> list[dict]:
         return [dict(r) for r in self.conn.execute(sql, args).fetchall()]
@@ -74,6 +87,7 @@ class DB:
         self.conn.execute("DELETE FROM strategies")
         self.conn.execute("DELETE FROM analysis_runs")
         self.conn.commit()
+        self.version += 1
 
     # ---------- nhật ký phân tích ----------
     def add_run(self, r: dict) -> int:
@@ -134,6 +148,7 @@ class DB:
             f"INSERT INTO strategies({','.join(STRAT_COLS)}) VALUES({','.join('?' * len(STRAT_COLS))})", vals
         )
         self.conn.commit()
+        self.version += 1
         s["id"] = cur.lastrowid
         return s
 
@@ -143,6 +158,7 @@ class DB:
             [s.get(c) for c in MUTABLE_COLS] + [s["id"]],
         )
         self.conn.commit()
+        self.version += 1
 
     def cancel_pending(self):
         self.conn.execute(
@@ -150,6 +166,7 @@ class DB:
             (int(time.time()),),
         )
         self.conn.commit()
+        self.version += 1
 
     def active_strategies(self) -> list[dict]:
         return self._decode(self._q("SELECT * FROM strategies WHERE status IN ('pending','open') ORDER BY id"))

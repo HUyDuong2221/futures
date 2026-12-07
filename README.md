@@ -16,6 +16,13 @@ Mở http://localhost:8000
 Sau khi sửa `.env`: `docker compose up -d` (tự tạo lại container).
 Xoá dữ liệu giả lập: `docker compose down -v`.
 
+## Bảo mật
+
+- Mặc định cổng 8000 chỉ mở trên `127.0.0.1` (`BIND_ADDR` trong `.env`). Muốn truy cập từ máy khác: đặt `BIND_ADDR=0.0.0.0` **và** `API_TOKEN`.
+- `API_TOKEN` bảo vệ các API thay đổi dữ liệu (`POST /api/settings`, `/api/strategies/refresh`, `/api/macro/refresh`, `/api/backtest`);
+  gửi qua header `Authorization: Bearer <token>` hoặc `X-API-Token`. Trình duyệt sẽ hỏi token một lần rồi nhớ.
+  Xem dashboard (GET, WebSocket) không cần token. Dùng HTTPS/VPN khi mở ra internet vì token đi qua HTTP thuần sẽ lộ.
+
 ## Chức năng
 
 | # | Chức năng | Nguồn |
@@ -63,6 +70,7 @@ web/                   index.html, app.js (lightweight-charts), styles.css
 
 ## API
 
+- `GET /api/auth` (cho biết có yêu cầu token không)
 - `GET /api/candles?bar=1H` · `GET /api/state` · `GET /api/health`
 - `POST /api/backtest` (chạy nền; kết quả nằm trong `/api/state` → `backtest`)
 - `POST /api/strategies/refresh` (giãn cách 60s) · `POST /api/macro/refresh` (giãn cách 120s)
@@ -82,5 +90,8 @@ Nếu gặp lỗi 429, tăng `MACRO_INTERVAL_MIN` / `STRATEGY_INTERVAL_MIN` tron
 ## Test
 
 ```bash
-pip install pytest && python -m pytest tests -q
+pip install -r requirements-dev.txt && python -m pytest -q
 ```
+
+Test phủ: chỉ báo, sizing, engine giả lập (khớp lệnh, TP/SL/BE, thanh lý, hết hạn, funding, dò lại nến), DB + cache, thống kê,
+gộp đề xuất AI (`_merge_batch`), backtest, API và xác thực.

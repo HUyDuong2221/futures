@@ -5,7 +5,8 @@ services:
     container_name: btc-futures-ai
     env_file: .env
     ports:
-      - "8000:8000"
+      # mặc định chỉ máy này truy cập được; muốn mở ra mạng LAN/VPS: đặt BIND_ADDR=0.0.0.0 và API_TOKEN trong .env
+      - "${BIND_ADDR:-127.0.0.1}:8000:8000"
     volumes:
       - btc_data:/app/data
     restart: unless-stopped

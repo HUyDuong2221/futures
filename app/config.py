@@ -58,6 +58,9 @@ class Settings:
     # --- độ thực tế của giả lập
     SLIPPAGE = _num("SLIPPAGE", 0.0002)                # trượt giá khi vào market / cắt lỗ / hết hạn (0.02%)
 
+    # Token bảo vệ các API thay đổi dữ liệu (POST). Để trống = không xác thực (chỉ nên dùng khi chạy local)
+    API_TOKEN = os.getenv("API_TOKEN", "").strip()
+
     RSS_FEEDS = [u.strip() for u in os.getenv("RSS_FEEDS", "").split(",") if u.strip()] or DEFAULT_FEEDS
     DB_PATH = os.getenv("DB_PATH", "data/app.db")
 

@@ -470,24 +470,38 @@
     const btn = $('#btn-save');
     btn.disabled = true;
     try {
-      const r = await fetch('/api/settings', {
+      const r = await authFetch('/api/settings', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ capital, margin, max_leverage: lev, sizing_mode: sizing, max_risk_pct: riskPct > 0 ? riskPct : 2, reset }),
       });
       const j = await r.json();
-      toast(j.message || (r.ok ? 'Đã lưu' : 'Lỗi khi lưu'));
+      toast(j.message || j.detail || (r.ok ? 'Đã lưu' : 'Lỗi khi lưu'));
       if (r.ok) { formDirty = false; fReset.checked = false; lastCurveKey = ''; }
     } catch { toast('Không lưu được cài đặt'); }
     btn.disabled = false;
   });
 
   // ---------------------------------------------------------------- actions
+  // gửi kèm API token (nếu máy chủ yêu cầu); hỏi người dùng nhập khi bị 401
+  async function authFetch(url, opts = {}, retry = true) {
+    const token = store.get('api_token', '');
+    const headers = { ...(opts.headers || {}), ...(token ? { Authorization: 'Bearer ' + token } : {}) };
+    const r = await fetch(url, { ...opts, headers });
+    if (r.status === 401 && retry) {
+      const t = window.prompt('Máy chủ yêu cầu API token (API_TOKEN trong .env):');
+      if (!t) return r;
+      store.set('api_token', t.trim());
+      return authFetch(url, opts, false);
+    }
+    return r;
+  }
+
   async function post(url, btn) {
     btn.disabled = true;
     try {
-      const r = await fetch(url, { method: 'POST' });
+      const r = await authFetch(url, { method: 'POST' });
       const j = await r.json();
-      toast(j.message || (r.ok ? 'OK' : 'Lỗi'));
+      toast(j.message || j.detail || (r.ok ? 'OK' : 'Lỗi'));
     } catch { toast('Không gửi được yêu cầu'); }
     setTimeout(() => (btn.disabled = false), 3000);
   }

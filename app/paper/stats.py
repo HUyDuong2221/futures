@@ -3,52 +3,64 @@ import time
 from ..config import settings
 
 
+def _closed_part(db) -> dict:
+    """Mọi số liệu chỉ phụ thuộc lệnh đã đóng (đường vốn, drawdown, breakdown...). Được cache tới khi DB đổi."""
+    def build():
+        closed = db.closed_trades()
+        capital = settings.START_CAPITAL
+        pnls = [t["realized"] or 0 for t in closed]
+        wins = [p for p in pnls if p > 0]
+        losses = [p for p in pnls if p <= 0]
+        gross_win, gross_loss = sum(wins), abs(sum(losses))
+
+        eq, peak, mdd = capital, capital, 0.0
+        start = (closed[0]["opened_at"] or closed[0]["created_at"]) if closed else int(time.time())
+        curve = [{"t": start - 60, "v": round(capital, 2)}]
+        for t in closed:
+            eq += t["realized"] or 0
+            peak = max(peak, eq)
+            mdd = max(mdd, (peak - eq) / peak * 100 if peak else 0)
+            curve.append({"t": t["closed_at"], "v": round(eq, 2)})
+
+        by_source = {}
+        for t in closed:
+            b = by_source.setdefault(t["source"], {"n": 0, "pnl": 0.0, "wins": 0})
+            b["n"] += 1
+            b["pnl"] += t["realized"] or 0
+            b["wins"] += 1 if (t["realized"] or 0) > 0 else 0
+
+        total = sum(pnls)
+        return {
+            "capital": capital,
+            "equity": round(eq, 2),
+            "closed_pnl": total,
+            "total_pnl": round(total, 2),
+            "total_pct": round(total / capital * 100, 2) if capital else 0,
+            "trades": len(closed),
+            "wins": len(wins),
+            "losses": len(losses),
+            "win_rate": round(len(wins) / len(closed) * 100, 1) if closed else None,
+            "profit_factor": round(gross_win / gross_loss, 2) if gross_loss else None,
+            "max_drawdown": round(mdd, 2),
+            "curve": curve,
+            "by_source": by_source,
+            "breakdown": breakdown(closed),
+        }
+
+    return db.memo("closed_part", build, extra=settings.START_CAPITAL)
+
+
 def compute_stats(db, engine, price: float | None) -> dict:
-    closed = db.closed_trades()
-    capital = settings.START_CAPITAL
-    pnls = [t["realized"] or 0 for t in closed]
-    wins = [p for p in pnls if p > 0]
-    losses = [p for p in pnls if p <= 0]
-    gross_win, gross_loss = sum(wins), abs(sum(losses))
-
-    eq, peak, mdd = capital, capital, 0.0
-    start = (closed[0]["opened_at"] or closed[0]["created_at"]) if closed else int(time.time())
-    curve = [{"t": start - 60, "v": round(capital, 2)}]
-    for t in closed:
-        eq += t["realized"] or 0
-        peak = max(peak, eq)
-        mdd = max(mdd, (peak - eq) / peak * 100 if peak else 0)
-        curve.append({"t": t["closed_at"], "v": round(eq, 2)})
-
-    opens = engine.open_positions()
+    part = _closed_part(db)
+    opens = engine.open_positions()  # trong bộ nhớ, rẻ
     unreal = sum(engine.unrealized(s, price) for s in opens) if price else 0.0
     bal = balances(db, engine)
-    by_source = {}
-    for t in closed:
-        b = by_source.setdefault(t["source"], {"n": 0, "pnl": 0.0, "wins": 0})
-        b["n"] += 1
-        b["pnl"] += t["realized"] or 0
-        b["wins"] += 1 if (t["realized"] or 0) > 0 else 0
-
-    total = sum(pnls)
     return {
-        "capital": capital,
-        "equity": round(eq, 2),
-        "total_pnl": round(total, 2),
-        "total_pct": round(total / capital * 100, 2) if capital else 0,
-        "trades": len(closed),
-        "wins": len(wins),
-        "losses": len(losses),
-        "win_rate": round(len(wins) / len(closed) * 100, 1) if closed else None,
-        "profit_factor": round(gross_win / gross_loss, 2) if gross_loss else None,
-        "max_drawdown": round(mdd, 2),
+        **{k: v for k, v in part.items() if k != "closed_pnl"},
         "open_count": len(opens),
         "unrealized": round(unreal, 2),
         "used_margin": round(bal["used"], 2),
         "free": round(bal["free"], 2),
-        "curve": curve,
-        "by_source": by_source,
-        "breakdown": breakdown(closed),
     }
 
 
@@ -91,7 +103,7 @@ def breakdown(closed: list[dict]) -> dict:
 
 def balances(db, engine) -> dict:
     """Số dư khả dụng = vốn + lời/lỗ đã chốt (kể cả phần chốt TP1, phí vào lệnh) − ký quỹ đang dùng."""
-    closed_pnl = db.conn.execute("SELECT COALESCE(SUM(realized), 0) FROM strategies WHERE status='closed'").fetchone()[0]
+    closed_pnl = _closed_part(db)["closed_pnl"]
     opens = engine.open_positions()
     open_realized = sum(s["realized"] or 0 for s in opens)
     used = sum((s["margin"] or 0) * (s["remaining"] or 0) for s in opens)

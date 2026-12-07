@@ -492,7 +492,7 @@ class Services:
                 s.update(live[s["id"]])
             s["unrealized"] = round(self.engine.unrealized(s, price), 2) if price else 0
         batch = self.db.latest_batch()
-        trades = self.db.closed_trades(limit=100, newest_first=True)
+        trades = self.db.memo("recent_trades", lambda: self.db.closed_trades(limit=100, newest_first=True))
         return {
             "type": "state",
             "ts": int(time.time()),
