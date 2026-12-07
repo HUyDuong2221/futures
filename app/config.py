@@ -3,6 +3,7 @@ import os
 # Nhãn hiển thị -> mã bar của OKX
 BARS = ["5m", "15m", "1H", "4H", "1D"]
 OKX_BAR = {"5m": "5m", "15m": "15m", "1H": "1H", "4H": "4H", "1D": "1Dutc"}
+BAR_SECS = {"5m": 300, "15m": 900, "1H": 3600, "4H": 14400, "1D": 86400}
 WS_CHANNEL_TO_BAR = {f"candle{v}": k for k, v in OKX_BAR.items()}
 
 DEFAULT_FEEDS = [

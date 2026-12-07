@@ -22,6 +22,13 @@ CREATE TABLE IF NOT EXISTS strategies(
 CREATE INDEX IF NOT EXISTS idx_strat_status ON strategies(status);
 CREATE INDEX IF NOT EXISTS idx_strat_batch ON strategies(batch_id);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS ai_calls(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at INTEGER, kind TEXT, model TEXT, ok INTEGER, latency_ms INTEGER,
+  prompt_tokens INTEGER, output_tokens INTEGER, total_tokens INTEGER, error TEXT,
+  prompt TEXT, response TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ai_created ON ai_calls(created_at);
 CREATE TABLE IF NOT EXISTS analysis_runs(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   created_at INTEGER, trigger TEXT, source TEXT, price REAL, macro_score INTEGER,
@@ -88,6 +95,47 @@ class DB:
         self.conn.execute("DELETE FROM analysis_runs")
         self.conn.commit()
         self.version += 1
+
+    # ---------- nhật ký gọi AI (prompt/response thô, token, độ trễ) ----------
+    AI_KEEP_FULL = 100        # chỉ giữ nguyên văn prompt/response của N lượt gần nhất
+    AI_KEEP_DAYS = 30         # xoá hẳn bản ghi cũ hơn N ngày
+
+    def add_ai_call(self, r: dict) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO ai_calls(created_at,kind,model,ok,latency_ms,prompt_tokens,output_tokens,total_tokens,error,prompt,response)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (int(time.time()), r.get("kind"), r.get("model"), 1 if r.get("ok") else 0, r.get("latency_ms"),
+             r.get("prompt_tokens"), r.get("output_tokens"), r.get("total_tokens"), r.get("error"),
+             r.get("prompt"), r.get("response")),
+        )
+        new_id = cur.lastrowid
+        # dọn: bỏ nội dung nặng của bản ghi cũ, xoá bản ghi quá hạn (số liệu token/độ trễ vẫn giữ 30 ngày)
+        self.conn.execute("UPDATE ai_calls SET prompt=NULL, response=NULL WHERE id <= ? AND prompt IS NOT NULL",
+                          (new_id - self.AI_KEEP_FULL,))
+        self.conn.execute("DELETE FROM ai_calls WHERE created_at < ?", (int(time.time()) - self.AI_KEEP_DAYS * 86400,))
+        self.conn.commit()
+        return new_id
+
+    def list_ai_calls(self, limit: int = 30) -> list[dict]:
+        return self._q(
+            "SELECT id,created_at,kind,model,ok,latency_ms,prompt_tokens,output_tokens,total_tokens,error,"
+            "(prompt IS NOT NULL) AS has_text FROM ai_calls ORDER BY id DESC LIMIT ?", (int(limit),))
+
+    def get_ai_call(self, call_id: int) -> dict | None:
+        rows = self._q("SELECT * FROM ai_calls WHERE id=?", (int(call_id),))
+        return rows[0] if rows else None
+
+    def ai_usage(self, since: int) -> dict:
+        r = self._q(
+            "SELECT COUNT(*) n, COALESCE(SUM(ok),0) ok, COALESCE(SUM(total_tokens),0) tokens,"
+            " AVG(latency_ms) avg_ms, COALESCE(MAX(id),0) last_id FROM ai_calls WHERE created_at >= ?", (since,))[0]
+        last_err = self._q("SELECT error FROM ai_calls WHERE ok=0 ORDER BY id DESC LIMIT 1")
+        return {
+            "calls_24h": r["n"], "ok_24h": r["ok"], "tokens_24h": r["tokens"],
+            "avg_ms": round(r["avg_ms"]) if r["avg_ms"] is not None else None,
+            "last_id": self._q("SELECT COALESCE(MAX(id),0) m FROM ai_calls")[0]["m"],
+            "last_error": last_err[0]["error"] if last_err else None,
+        }
 
     # ---------- nhật ký phân tích ----------
     def add_run(self, r: dict) -> int:

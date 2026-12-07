@@ -43,6 +43,12 @@ bộ quy tắc EMA/ATR chạy trên nến lịch sử OKX bằng chính engine g
 Chỉ số dùng R (lời/lỗ ÷ tiền rủi ro) nên so sánh được dù cỡ vị thế khác nhau. Thống kê theo khung/hướng/confidence cũng được
 đưa vào prompt (kèm cỡ mẫu n) để AI hạ rủi ro ở nhóm đang thua. Nếu AI không vượt baseline, AI chưa tạo thêm giá trị.
 
+**Nến đã đóng:** chỉ báo (EMA/RSI/MACD/ATR) và bộ quy tắc chỉ tính trên nến đã đóng nên không đổi giữa các lần chạy; nến đang chạy
+được gửi riêng cho AI dưới tên `forming`.
+
+**Nhật ký gọi AI:** mỗi lượt gọi Gemini được lưu (model, token, độ trễ, lỗi). Nguyên văn prompt/response giữ cho 100 lượt gần nhất,
+số liệu token/độ trễ giữ 30 ngày. Xem trong mục 03 → "Nhật ký gọi AI".
+
 Không có `GEMINI_API_KEY` → app vẫn chạy, chiến thuật được tạo bằng bộ quy tắc kỹ thuật (EMA/ATR).
 Nếu Gemini lỗi hoặc hết quota → tự dùng bộ quy tắc cho lượt đó.
 
@@ -70,6 +76,7 @@ web/                   index.html, app.js (lightweight-charts), styles.css
 
 ## API
 
+- `GET /api/ai-calls` · `GET /api/ai-calls/{id}` (nhật ký gọi Gemini: token, độ trễ, prompt/response thô)
 - `GET /api/auth` (cho biết có yêu cầu token không)
 - `GET /api/candles?bar=1H` · `GET /api/state` · `GET /api/health`
 - `POST /api/backtest` (chạy nền; kết quả nằm trong `/api/state` → `backtest`)

@@ -358,6 +358,39 @@
     ].join('');
   }
 
+  // ---------------------------------------------------------------- nhật ký gọi AI
+  let aiLastId = -1;
+  async function loadAiCalls() {
+    try {
+      const j = await (await fetch('/api/ai-calls?limit=20')).json();
+      const KIND = { macro: 'Vĩ mô', strategy: 'Chiến thuật' };
+      $('#ai-calls').innerHTML = j.calls.length ? j.calls.map((c) => `<tr>
+        <td class="muted">${tm(c.created_at)}</td><td>${KIND[c.kind] || esc(c.kind)}</td><td class="mono">${esc(c.model)}</td>
+        <td class="${c.ok ? 'up' : 'down'}">${c.ok ? 'OK' : 'Lỗi'}${c.error ? ' <span class="muted sm">' + esc(c.error.slice(0, 90)) + '</span>' : ''}</td>
+        <td class="mono">${c.total_tokens == null ? '—' : fmt(c.total_tokens, 0)}</td><td class="mono">${c.latency_ms == null ? '—' : fmt(c.latency_ms / 1000, 1) + 's'}</td>
+        <td>${c.has_text ? `<button class="btn ghost sm-btn" data-call="${c.id}" type="button">Xem prompt</button>` : '<span class="muted sm">đã dọn</span>'}</td></tr>`).join('')
+        : '<tr><td colspan="7" class="empty">Chưa có lượt gọi nào.</td></tr>';
+    } catch { /* bỏ qua, thử lại lần sau */ }
+  }
+  $('#ai-calls').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-call]');
+    if (!b) return;
+    const box = $('#ai-detail');
+    try {
+      const c = await (await fetch('/api/ai-calls/' + b.dataset.call)).json();
+      box.textContent = `# Prompt gửi đi\n${c.prompt || '(đã dọn)'}\n\n# Phản hồi thô\n${c.response || '(trống)'}`;
+      box.hidden = false;
+      box.scrollIntoView({ block: 'nearest' });
+    } catch { toast('Không tải được nội dung'); }
+  });
+  function renderAi(st) {
+    const a = st.ai || {};
+    $('#ai-usage').textContent = a.calls_24h
+      ? `24h qua: ${a.calls_24h} lượt (${a.ok_24h} OK) · ${fmt(a.tokens_24h, 0)} token · TB ${a.avg_ms ? fmt(a.avg_ms / 1000, 1) + 's' : '—'}`
+      : 'chưa có lượt gọi nào';
+    if (a.last_id !== aiLastId) { aiLastId = a.last_id; loadAiCalls(); }
+  }
+
   function renderState(st) {
     renderTicker(st.ticker);
     const m = st.market || {};
@@ -373,6 +406,7 @@
     renderStrategies(st);
     renderStats(st);
     renderCompare(st);
+    renderAi(st);
     checkRuns(st);
   }
 

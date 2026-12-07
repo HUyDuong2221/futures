@@ -1,4 +1,15 @@
 """Chỉ báo kỹ thuật viết thuần Python (không cần pandas)."""
+import time
+
+from ..config import BAR_SECS
+
+
+def closed_candles(candles: list[list], bar: str, now: float | None = None) -> list[list]:
+    """Bỏ nến đang chạy dở (chưa hết giờ) để chỉ báo không "repaint" giữa các lần chạy."""
+    if not candles:
+        return candles
+    now = time.time() if now is None else now
+    return candles if candles[-1][0] + BAR_SECS[bar] <= now else candles[:-1]
 
 
 def ema(vals: list[float], n: int) -> list[float]:

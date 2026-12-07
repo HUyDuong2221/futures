@@ -46,7 +46,7 @@ Liệt kê 4–7 yếu tố quan trọng nhất (chính sách Fed/lãi suất, l
 
 
 async def analyze_macro(headlines: list[dict], market: dict) -> dict:
-    raw = await generate_json(build_prompt(headlines, market), system=SYSTEM)
+    raw = await generate_json(build_prompt(headlines, market), system=SYSTEM, kind="macro")
     m = MacroOut.model_validate(raw)
     return {
         "created_at": int(time.time()),

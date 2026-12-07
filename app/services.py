@@ -6,6 +6,7 @@ import uuid
 
 from . import backtest
 from .analysis import macro_ai, news, strategy_ai
+from .analysis import gemini
 from .analysis.gemini import GeminiError
 from .config import BARS, OKX_BAR, WS_CHANNEL_TO_BAR, settings
 from .db import DB
@@ -35,6 +36,8 @@ class Services:
         self.candles_ready = asyncio.Event()
         self.last_run = {"strategy": 0.0, "macro": 0.0}
         self._saved_tick_at = 0.0
+        self._ai_usage = (0.0, {})
+        gemini.recorder = self._record_ai_call
         self.backtest = self.db.get_settings().get("backtest")
         self.bt_meta = {"running": False, "progress": "", "error": None}
         self.bt_lock = asyncio.Lock()
@@ -478,6 +481,18 @@ class Services:
                 self.bt_meta.update(running=False, progress="")
                 hub.state_dirty = True
 
+    def _record_ai_call(self, row: dict):
+        self.db.add_ai_call(row)
+        self._ai_usage = (0.0, {})  # buộc tính lại số liệu
+        hub.state_dirty = True
+
+    def ai_usage(self) -> dict:
+        ts, val = self._ai_usage
+        if time.time() - ts > 10:
+            val = self.db.ai_usage(int(time.time()) - 86400)
+            self._ai_usage = (time.time(), val)
+        return val
+
     def cooldown_left(self, kind: str) -> int:
         cd = STRATEGY_COOLDOWN_S if kind == "strategy" else MACRO_COOLDOWN_S
         return max(0, int(self.last_run[kind] + cd - time.time()))
@@ -506,6 +521,7 @@ class Services:
             "stats": compute_stats(self.db, self.engine, price),
             "meta": self.meta,
             "backtest": {"result": self.backtest, **self.bt_meta},
+            "ai": self.ai_usage(),
             "last_run_id": self.db.last_run_id(),
             "next": {
                 "strategy_in": self.cooldown_left("strategy"),

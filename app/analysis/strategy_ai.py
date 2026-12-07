@@ -10,7 +10,7 @@ from ..config import BARS, settings
 from ..schemas import StrategyIn
 from .gemini import generate_json
 from .indicators import atr as calc_atr
-from .indicators import summarize
+from .indicators import closed_candles, summarize
 
 log = logging.getLogger("strategy")
 DEFAULT_VALID_H = {"5m": 2, "15m": 6, "1H": 24, "4H": 72, "1D": 168}
@@ -27,10 +27,14 @@ SYSTEM = (
 def build_context(candles: dict[str, list], price: float) -> dict:
     ctx = {}
     for bar in BARS:
-        cs = candles.get(bar) or []
+        allc = candles.get(bar) or []
+        cs = closed_candles(allc, bar)  # chỉ báo tính trên nến ĐÃ ĐÓNG
         s = summarize(cs)
         if not s:
             continue
+        if len(allc) > len(cs):  # nến đang chạy: cho AI biết riêng, không đưa vào chỉ báo
+            f = allc[-1]
+            s["forming"] = [round(f[1], 1), round(f[2], 1), round(f[3], 1), round(f[4], 1)]
         s["recent_ohlc"] = [
             [datetime.fromtimestamp(c[0], timezone.utc).strftime("%m-%d %H:%M"), round(c[1], 1), round(c[2], 1), round(c[3], 1), round(c[4], 1)]
             for c in cs[-RECENT_N[bar]:]
@@ -78,7 +82,8 @@ Cặp: {settings.INST_ID} — giá hiện tại: {price}
 ## Nhận định vĩ mô (0 = rất tiêu cực, 100 = rất tích cực)
 {macro_txt}
 
-## Phân tích kỹ thuật theo khung (recent_ohlc = [thời gian UTC, open, high, low, close], cũ -> mới)
+## Phân tích kỹ thuật theo khung. Chỉ báo và recent_ohlc ([thời gian UTC, open, high, low, close], cũ -> mới) tính trên nến ĐÃ ĐÓNG;
+## "forming" = [open, high, low, close] của nến đang chạy (chưa đóng), "last" = giá đóng cửa nến đã đóng gần nhất
 {json.dumps(ctx, ensure_ascii=False)}
 
 ## Vị thế giả lập đang mở
@@ -200,7 +205,7 @@ def _parse_decisions(raw_list) -> dict[str, dict]:
 async def ai_strategies(candles, price, macro, open_positions, perf, pending=None):
     """Trả (market_view, chiến thuật hợp lệ, danh sách bị loại [{timeframe, side, reason}], quyết định theo khung)."""
     ctx = build_context(candles, price)
-    raw = await generate_json(build_prompt(ctx, price, macro, open_positions, perf, pending), system=SYSTEM, temperature=0.4)
+    raw = await generate_json(build_prompt(ctx, price, macro, open_positions, perf, pending), system=SYSTEM, temperature=0.4, kind="strategy")
     view = str(raw.get("market_view", ""))[:600]
     decisions = _parse_decisions(raw.get("decisions"))
     out, rejected = [], []
@@ -209,7 +214,7 @@ async def ai_strategies(candles, price, macro, open_positions, perf, pending=Non
         try:
             st = StrategyIn.model_validate(item)
             tf = st.timeframe
-            s, why = sanitize(st, price, calc_atr(candles.get(tf) or []))
+            s, why = sanitize(st, price, calc_atr(closed_candles(candles.get(tf) or [], tf)))
         except (ValidationError, TypeError, ValueError) as e:
             log.warning("Chiến thuật AI sai định dạng: %s", e)
             s, why = None, "AI trả sai định dạng dữ liệu"
@@ -229,7 +234,7 @@ def rule_strategies(candles, price, macro) -> tuple[str, list[dict], dict]:
     mscore = (macro or {}).get("score", 50) if (macro or {}).get("source") == "gemini" else 50
     out, views, decisions = [], [], {}
     for tf, label in (("5m", "Scalp 5m"), ("15m", "Scalp 15m"), ("1H", "Intraday 1H"), ("4H", "Swing 4H"), ("1D", "Swing 1D")):
-        s = summarize(candles.get(tf) or [])
+        s = summarize(closed_candles(candles.get(tf) or [], tf))
         if not s or not s["atr14"]:
             decisions[tf] = {"action": "no_trade", "reason": "chưa đủ dữ liệu nến"}
             continue

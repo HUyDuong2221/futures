@@ -69,6 +69,19 @@ async def analyses(limit: int = 50, before_id: int | None = None):
     return {"runs": svc.db.list_runs(max(1, min(limit, 200)), before_id)}
 
 
+@app.get("/api/ai-calls")
+async def ai_calls(limit: int = 30):
+    return {"calls": svc.db.list_ai_calls(max(1, min(limit, 200)))}
+
+
+@app.get("/api/ai-calls/{call_id}")
+async def ai_call(call_id: int):
+    row = svc.db.get_ai_call(call_id)
+    if not row:
+        raise HTTPException(404, "Không có lượt gọi AI này")
+    return row
+
+
 @app.get("/api/state")
 async def state():
     return svc.build_state()

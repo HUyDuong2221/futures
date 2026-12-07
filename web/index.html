@@ -96,6 +96,14 @@
       <div id="runs" class="runs"><p class="empty">Chưa có lần phân tích nào.</p></div>
       <button class="btn ghost sm-btn" id="btn-more-runs" type="button" hidden>Xem thêm</button>
     </div>
+    <details class="log-box ai-log" id="ai-log">
+      <summary><b>Nhật ký gọi AI</b> <span id="ai-usage" class="muted sm"></span></summary>
+      <div class="table-wrap"><table class="cmp">
+        <thead><tr><th>Lúc</th><th>Loại</th><th>Model</th><th>Kết quả</th><th class="r">Token</th><th class="r">Thời gian</th><th></th></tr></thead>
+        <tbody id="ai-calls"><tr><td colspan="7" class="empty">Chưa có lượt gọi nào.</td></tr></tbody>
+      </table></div>
+      <pre id="ai-detail" class="ai-detail" hidden></pre>
+    </details>
   </section>
 
   <section class="card" aria-labelledby="pnl-h">
