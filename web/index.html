@@ -132,6 +132,26 @@
       <div class="equity-head"><span>Đường vốn (equity) theo các lệnh đã đóng</span><span id="eq-range" class="mono"></span></div>
       <div id="equity" class="equity"></div>
     </div>
+    <div class="equity-box">
+      <div class="equity-head">
+        <span>So sánh hiệu suất theo khung · R = lời/lỗ ÷ số tiền chấp nhận rủi ro của lệnh</span>
+        <span class="bt-actions"><span id="bt-meta" class="muted sm"></span>
+          <button class="btn ghost sm-btn" id="btn-bt" type="button">Chạy backtest</button></span>
+      </div>
+      <div class="table-wrap"><table class="cmp">
+        <thead>
+          <tr><th rowspan="2">Khung</th><th colspan="5" class="grp">Baseline quy tắc EMA/ATR (backtest lịch sử OKX)</th><th colspan="5" class="grp">Theo AI (giả lập đang chạy)</th></tr>
+          <tr><th class="r">Lệnh</th><th class="r">Thắng</th><th class="r">R TB</th><th class="r">PF</th><th class="r">DD (R)</th>
+              <th class="r">Lệnh</th><th class="r">Thắng</th><th class="r">R TB</th><th class="r">PF</th><th class="r">PnL</th></tr>
+        </thead>
+        <tbody id="cmp-body"></tbody>
+      </table></div>
+      <p id="cmp-note" class="muted sm"></p>
+      <div class="table-wrap"><table class="cmp">
+        <thead><tr><th>Nhóm lệnh (theo AI)</th><th class="r">Lệnh</th><th class="r">Thắng</th><th class="r">R TB</th><th class="r">PF</th><th class="r">PnL</th></tr></thead>
+        <tbody id="grp-body"></tbody>
+      </table></div>
+    </div>
     <div class="table-wrap">
       <table>
         <thead>

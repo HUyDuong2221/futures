@@ -48,6 +48,44 @@ def compute_stats(db, engine, price: float | None) -> dict:
         "free": round(bal["free"], 2),
         "curve": curve,
         "by_source": by_source,
+        "breakdown": breakdown(closed),
+    }
+
+
+def group_stats(trades: list[dict]) -> dict:
+    """Thống kê 1 nhóm lệnh. R = lời/lỗ chia số tiền chấp nhận rủi ro của lệnh (không phụ thuộc cỡ vị thế)."""
+    pnls = [t["realized"] or 0 for t in trades]
+    rs = [(t["realized"] or 0) / t["risk_usdt"] for t in trades if t.get("risk_usdt")]
+    gw = sum(p for p in pnls if p > 0)
+    gl = abs(sum(p for p in pnls if p <= 0))
+    return {
+        "n": len(trades),
+        "wins": sum(1 for p in pnls if p > 0),
+        "pnl": round(sum(pnls), 2),
+        "win_rate": round(sum(1 for p in pnls if p > 0) / len(trades) * 100, 1) if trades else None,
+        "profit_factor": round(gw / gl, 2) if gl else None,
+        "avg_r": round(sum(rs) / len(rs), 2) if rs else None,
+    }
+
+
+def conf_bucket(c) -> str:
+    c = c or 0
+    return "70+" if c >= 70 else "50-69" if c >= 50 else "<50"
+
+
+def breakdown(closed: list[dict]) -> dict:
+    """Hiệu suất theo khung thời gian / hướng / mức tự tin để biết nhóm nào thực sự có lợi thế."""
+    def by(key):
+        groups: dict = {}
+        for t in closed:
+            groups.setdefault(key(t), []).append(t)
+        return {k: group_stats(v) for k, v in groups.items()}
+
+    return {
+        "all": group_stats(closed),
+        "timeframe": by(lambda t: t["timeframe"]),
+        "side": by(lambda t: t["side"]),
+        "confidence": by(lambda t: conf_bucket(t.get("confidence"))),
     }
 
 
@@ -62,7 +100,12 @@ def balances(db, engine) -> dict:
 
 
 def perf_summary(stats: dict) -> dict:
-    """Tóm tắt ngắn để đưa vào prompt."""
+    """Tóm tắt ngắn để đưa vào prompt (kèm cỡ mẫu n để AI biết nhóm nào chưa đủ dữ liệu)."""
+    bd = stats.get("breakdown") or {}
+
+    def compact(groups: dict) -> dict:
+        return {k: {"n": g["n"], "thang_pct": g["win_rate"], "R_tb": g["avg_r"]} for k, g in groups.items() if g["n"]}
+
     return {
         "so_lenh_da_dong": stats["trades"],
         "ti_le_thang_pct": stats["win_rate"],
@@ -70,4 +113,8 @@ def perf_summary(stats: dict) -> dict:
         "profit_factor": stats["profit_factor"],
         "von_hien_tai": stats["equity"],
         "so_du_kha_dung": stats["free"],
+        "theo_khung": compact(bd.get("timeframe", {})),
+        "theo_huong": compact(bd.get("side", {})),
+        "theo_confidence": compact(bd.get("confidence", {})),
+        "R_trung_binh_moi_lenh": (bd.get("all") or {}).get("avg_r"),
     }

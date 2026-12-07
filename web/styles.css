@@ -202,6 +202,12 @@ td { padding: 10px 12px; border-top: 1px solid var(--line); }
 td.mono, .r { text-align: right; }
 th.r { text-align: right; }
 
+table.cmp { min-width: 720px; }
+table.cmp th.grp { text-align: center; border-left: 1px solid var(--line); }
+table.cmp td.sep, table.cmp th.sep { border-left: 1px solid var(--line); }
+table.cmp tr.tot td { font-weight: 600; background: var(--panel-2); }
+.bt-actions { display: inline-flex; align-items: center; gap: 10px; }
+
 .disclaimer { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
 .toast { position: fixed; right: 16px; bottom: 16px; max-width: calc(100vw - 32px); background: #1A2029; border: 1px solid var(--line); color: var(--text); padding: 10px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transform: translateY(8px); transition: .2s; pointer-events: none; }
 .toast.show { opacity: 1; transform: none; }

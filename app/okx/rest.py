@@ -1,4 +1,6 @@
 """OKX REST API công khai (không cần key)."""
+import asyncio
+
 import httpx
 
 from ..config import settings
@@ -27,6 +29,37 @@ class OkxRest:
         out = [parse_candle(row) for row in data]
         out.sort(key=lambda c: c[0])
         return out
+
+    async def history_candles(self, okx_bar: str, total: int) -> list:
+        """Nến đã đóng, cũ -> mới. Phân trang ngược về quá khứ (tối đa 100 nến/lần gọi)."""
+        rows, after = [], None
+        while len(rows) < total:
+            params = {"instId": settings.INST_ID, "bar": okx_bar, "limit": 100}
+            if after:
+                params["after"] = after
+            for attempt in range(4):
+                try:
+                    data = await self._get("/api/v5/market/history-candles", params)
+                    break
+                except (RuntimeError, httpx.HTTPError):
+                    if attempt == 3:
+                        raise
+                    await asyncio.sleep(1.5 * (attempt + 1))  # chạm giới hạn tần suất -> chờ rồi thử lại
+            if not data:
+                break
+            rows += data
+            after = data[-1][0]
+            await asyncio.sleep(0.15)
+        seen, out = set(), []
+        for r in rows:
+            c = parse_candle(r)
+            if len(r) > 8 and str(r[8]) != "1":  # bỏ nến chưa đóng
+                continue
+            if c[0] not in seen:
+                seen.add(c[0])
+                out.append(c)
+        out.sort(key=lambda c: c[0])
+        return out[-total:]
 
     async def ticker(self) -> dict:
         data = await self._get("/api/v5/market/ticker", {"instId": settings.INST_ID})

@@ -314,6 +314,50 @@
     }).join('') : '<tr><td colspan="10" class="empty">Chưa có lệnh nào được đóng. Lệnh sẽ được giả lập khi giá chạm vùng vào.</td></tr>';
   }
 
+  // ---------------------------------------------------------------- hiệu suất theo nhóm + baseline backtest
+  const MIN_SAMPLE = 20;
+  const cell = (g, k, f) => (g && g[k] != null ? f(g[k]) : '—');
+  const rCls = (g) => (g && g.avg_r != null ? cls(g.avg_r) : '');
+  const rFmt = (v) => sign(v, 2);
+
+  function renderCompare(st) {
+    const bt = st.backtest || {};
+    const res = bt.result, bd = (st.stats || {}).breakdown || { timeframe: {}, side: {}, confidence: {}, all: {} };
+    $('#btn-bt').disabled = !!bt.running;
+    $('#btn-bt').textContent = bt.running ? 'Đang chạy…' : (res ? 'Chạy lại backtest' : 'Chạy backtest');
+    $('#bt-meta').textContent = bt.running ? bt.progress
+      : bt.error ? 'Lỗi: ' + bt.error
+      : res ? `chạy lúc ${tm(res.created_at)} · phí ${(res.config.fee * 100).toFixed(3)}%, trượt giá ${(res.config.slippage * 100).toFixed(2)}%` : 'chưa chạy';
+    const row = (label, b, l, total) => `<tr class="${total ? 'tot' : ''}"><td>${label}</td>
+      <td class="mono sep">${cell(b, 'n', (v) => v)}</td><td class="mono">${cell(b, 'win_rate', (v) => v + '%')}</td>
+      <td class="mono ${rCls(b)}">${cell(b, 'avg_r', rFmt)}</td><td class="mono">${cell(b, 'profit_factor', (v) => v)}</td><td class="mono">${cell(b, 'max_dd_r', (v) => '−' + v)}</td>
+      <td class="mono sep">${cell(l, 'n', (v) => v)}</td><td class="mono">${cell(l, 'win_rate', (v) => v + '%')}</td>
+      <td class="mono ${rCls(l)}">${cell(l, 'avg_r', rFmt)}</td><td class="mono">${cell(l, 'profit_factor', (v) => v)}</td>
+      <td class="mono ${cls(l && l.pnl)}">${l && l.n ? sign(l.pnl) : '—'}</td></tr>`;
+    const tfs = ['5m', '15m', '1H', '4H', '1D'];
+    $('#cmp-body').innerHTML = tfs.map((tf) => row(tf, res && res.by_tf[tf], bd.timeframe[tf])).join('')
+      + row('Tất cả', res && res.all, bd.all, true);
+
+    const live = bd.all || {};
+    let note = '';
+    if (!res) note = 'Bấm "Chạy backtest" để có mốc so sánh: bộ quy tắc EMA/ATR đơn giản chạy trên dữ liệu lịch sử.';
+    else if (!live.n || live.n < MIN_SAMPLE) note = `Mẫu của AI còn nhỏ (${live.n || 0}/${MIN_SAMPLE} lệnh) — chưa đủ để kết luận AI hơn hay kém baseline.`;
+    else if (live.avg_r != null && res.all.avg_r != null) {
+      const d = live.avg_r - res.all.avg_r;
+      note = d > 0.05 ? `AI đang hơn baseline ${fmt(d, 2)} R/lệnh.` : d < -0.05 ? `AI đang kém baseline ${fmt(-d, 2)} R/lệnh — AI chưa tạo thêm giá trị so với quy tắc đơn giản.` : 'AI và baseline xấp xỉ nhau.';
+      note += ' Lưu ý: backtest chạy trên giai đoạn lịch sử, chưa tính funding và vĩ mô.';
+    }
+    $('#cmp-note').textContent = note;
+
+    const g = (label, x) => `<tr><td>${label}</td><td class="mono">${cell(x, 'n', (v) => v)}</td><td class="mono">${cell(x, 'win_rate', (v) => v + '%')}</td>
+      <td class="mono ${rCls(x)}">${cell(x, 'avg_r', rFmt)}</td><td class="mono">${cell(x, 'profit_factor', (v) => v)}</td>
+      <td class="mono ${cls(x && x.pnl)}">${x && x.n ? sign(x.pnl) : '—'}</td></tr>`;
+    $('#grp-body').innerHTML = [
+      g('LONG', bd.side.long), g('SHORT', bd.side.short),
+      g('Confidence ≥ 70', bd.confidence['70+']), g('Confidence 50–69', bd.confidence['50-69']), g('Confidence < 50', bd.confidence['<50']),
+    ].join('');
+  }
+
   function renderState(st) {
     renderTicker(st.ticker);
     const m = st.market || {};
@@ -328,6 +372,7 @@
     renderMacro(st.macro, st.meta.macro, st.config);
     renderStrategies(st);
     renderStats(st);
+    renderCompare(st);
     checkRuns(st);
   }
 
@@ -447,6 +492,7 @@
     setTimeout(() => (btn.disabled = false), 3000);
   }
   $('#btn-strat').addEventListener('click', (e) => post('/api/strategies/refresh', e.currentTarget));
+  $('#btn-bt').addEventListener('click', (e) => post('/api/backtest', e.currentTarget));
   $('#btn-macro').addEventListener('click', (e) => post('/api/macro/refresh', e.currentTarget));
 
   // ---------------------------------------------------------------- websocket

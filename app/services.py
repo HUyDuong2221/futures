@@ -4,6 +4,7 @@ import logging
 import time
 import uuid
 
+from . import backtest
 from .analysis import macro_ai, news, strategy_ai
 from .analysis.gemini import GeminiError
 from .config import BARS, OKX_BAR, WS_CHANNEL_TO_BAR, settings
@@ -12,7 +13,7 @@ from .hub import hub
 from .okx.rest import OkxRest, parse_candle, parse_ticker
 from .okx.ws import run_ws
 from .paper.engine import PaperEngine
-from .paper.sizing import size_position
+from .paper.sizing import apply_risk_budget, size_position
 from .paper.stats import balances, compute_stats, perf_summary
 
 log = logging.getLogger("services")
@@ -27,11 +28,16 @@ class Services:
         self._apply_saved_settings()
         self.rest = OkxRest()
         self.engine = PaperEngine(self.db, free_balance_fn=lambda: balances(self.db, self.engine)["free"])
+        self.engine.last_tick_ts = self.db.get_settings().get("last_tick_ts")
         self.tasks: list[asyncio.Task] = []
         self.strat_lock = asyncio.Lock()
         self.macro_lock = asyncio.Lock()
         self.candles_ready = asyncio.Event()
         self.last_run = {"strategy": 0.0, "macro": 0.0}
+        self._saved_tick_at = 0.0
+        self.backtest = self.db.get_settings().get("backtest")
+        self.bt_meta = {"running": False, "progress": "", "error": None}
+        self.bt_lock = asyncio.Lock()
         self.meta = {
             "strategy": {"running": False, "error": None, "rejected": 0},
             "macro": {"running": False, "error": None},
@@ -130,6 +136,12 @@ class Services:
             if not hub.ticker:
                 hub.ticker = await self.rest.ticker()
             self.candles_ready.set()
+            # nếu vừa mất kết nối / khởi động lại: dò lại SL/TP/khớp lệnh có thể đã bị bỏ sót
+            try:
+                if self.engine.replay_gap(hub.candles["5m"]):
+                    hub.state_dirty = True
+            except Exception:
+                log.exception("dò lại khoảng mất dữ liệu lỗi")
             log.info("Đã tải nến lịch sử %s", {b: len(hub.candles[b]) for b in BARS})
             return True
         except Exception as e:
@@ -156,6 +168,8 @@ class Services:
             try:
                 fr = await self.rest.funding_rate()
                 hub.market["funding"] = fr
+                if self.engine.funding_tick(fr):
+                    hub.state_dirty = True
             except Exception as e:
                 log.debug("funding: %s", e)
             try:
@@ -174,6 +188,9 @@ class Services:
                 except Exception as e:
                     log.debug("ticker: %s", e)
             hub.state_dirty = True
+            if self.engine.last_tick_ts and time.time() - self._saved_tick_at >= 60:
+                self._saved_tick_at = time.time()
+                self.db.set_settings({"last_tick_ts": self.engine.last_tick_ts})
             await asyncio.sleep(60 if hub.ws_status["public"] else 5)
 
     async def _flush_loop(self):
@@ -322,6 +339,8 @@ class Services:
             if code == "blocked_open":
                 o = opens_before.get(s["timeframe"])
                 r.update(code="blocked", outcome=f"Không vào: khung {s['timeframe']} đang có lệnh {o['side'] if o else ''} mở")
+            elif code == "blocked_risk":
+                r.update(code="blocked", outcome=f"Không vào: {s['_why']}")
             elif code == "kept":
                 r.update(code="pending", outcome="Giữ lệnh chờ cũ có vùng vào tương tự")
             else:
@@ -356,12 +375,18 @@ class Services:
         pending = [s for s in self.engine.active if s["status"] == "pending"]
         opens = self.engine.open_positions()
         keep_ids, new_tfs, outcomes = set(), set(), []
+        # các lệnh được tính vào ngân sách rủi ro: vị thế đang mở + lệnh chờ sẽ còn tồn tại sau lượt này
+        planned_tfs = {s["timeframe"] for s in strats}
+        others = list(opens)
+        if settings.ENTRY_MODE != "market":
+            others += [p for p in pending if p["timeframe"] not in planned_tfs]
 
         def similar(p, s):
             tol = s["entry_high"] * 0.0015
             return p["entry_low"] <= s["entry_high"] + tol and s["entry_low"] <= p["entry_high"] + tol
 
-        for s in strats:
+        # ưu tiên kèo tự tin nhất khi ngân sách rủi ro không đủ cho tất cả
+        for s in sorted(strats, key=lambda x: -(x.get("confidence") or 0)):
             if any(o["timeframe"] == s["timeframe"] for o in opens):
                 outcomes.append((s, "blocked_open"))
                 continue
@@ -370,6 +395,7 @@ class Services:
                         and s.get("entry_type") != "market" and similar(p, s)), None)
             if dup:
                 keep_ids.add(dup["id"])
+                others.append(dup)
                 outcomes.append((s, "kept"))
                 continue
             s.update(
@@ -379,7 +405,16 @@ class Services:
             )
             bal = balances(self.db, self.engine)
             size_position(s, bal["equity"], bal["free"])
+            why = apply_risk_budget(s, bal["equity"], others)
+            if why:
+                s["_why"] = why
+                others += [p for p in pending if p["timeframe"] == s["timeframe"]]  # lệnh chờ cũ ở khung này vẫn còn
+                new_tfs.discard(s["timeframe"])
+                outcomes.append((s, "blocked_risk"))
+                continue
+            s["funding"] = 0.0
             self.db.insert_strategy(s)
+            others.append(s)
             outcomes.append((s, "inserted"))
         for p in pending:
             obsolete = settings.ENTRY_MODE == "market" or p["timeframe"] in new_tfs
@@ -423,6 +458,26 @@ class Services:
             except Exception:
                 log.exception("run_strategies lỗi")
 
+    async def run_backtest(self):
+        async with self.bt_lock:
+            self.bt_meta.update(running=True, progress="Bắt đầu…", error=None)
+            hub.state_dirty = True
+
+            def progress(msg):
+                self.bt_meta["progress"] = msg
+                hub.state_dirty = True
+
+            try:
+                self.backtest = await backtest.run(self.rest, progress)
+                self.db.set_settings({"backtest": self.backtest})
+                log.info("Backtest xong: %s", {k: (v.get("n"), v.get("avg_r")) for k, v in self.backtest["by_tf"].items()})
+            except Exception as e:
+                log.exception("Backtest lỗi")
+                self.bt_meta["error"] = str(e)[:200]
+            finally:
+                self.bt_meta.update(running=False, progress="")
+                hub.state_dirty = True
+
     def cooldown_left(self, kind: str) -> int:
         cd = STRATEGY_COOLDOWN_S if kind == "strategy" else MACRO_COOLDOWN_S
         return max(0, int(self.last_run[kind] + cd - time.time()))
@@ -450,6 +505,7 @@ class Services:
             "trades": trades,
             "stats": compute_stats(self.db, self.engine, price),
             "meta": self.meta,
+            "backtest": {"result": self.backtest, **self.bt_meta},
             "last_run_id": self.db.last_run_id(),
             "next": {
                 "strategy_in": self.cooldown_left("strategy"),

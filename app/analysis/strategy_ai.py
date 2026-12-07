@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from ..config import BARS, settings
 from ..schemas import StrategyIn
 from .gemini import generate_json
+from .indicators import atr as calc_atr
 from .indicators import summarize
 
 log = logging.getLogger("strategy")
@@ -86,8 +87,10 @@ Cặp: {settings.INST_ID} — giá hiện tại: {price}
 ## Lệnh chờ khớp hiện có (sẽ được giữ nếu bạn đề xuất lại kèo tương tự cùng khung; kèo mới cùng khung sẽ thay thế)
 {pend_txt}
 
-## Hiệu suất các khuyến nghị trước
+## Hiệu suất các khuyến nghị trước (R = lời/lỗ chia số tiền rủi ro của lệnh; n = số lệnh đã đóng)
 {json.dumps(perf, ensure_ascii=False)}
+Cách dùng: chỉ rút kết luận ở nhóm có n >= 10. Nhóm (khung/hướng/mức confidence) có n >= 10 và R_tb < 0 thì hạ risk_pct, hạ confidence
+hoặc không vào; nhóm n < 10 là mẫu nhỏ — không coi là bằng chứng.
 {mode_txt}
 Yêu cầu:
 - Đánh giá ĐỘC LẬP từng khung 5m, 15m, 1H, 4H, 1D. Mỗi khung tối đa 1 lệnh. Được phép vào nhiều lệnh ở các khung khác nhau
@@ -99,10 +102,13 @@ Yêu cầu:
   * "market" = vào ngay theo giá hiện tại. Dùng khi giá hiện tại đã ở vị trí vào lệnh hợp lý (đang theo xu hướng, chưa quá xa EMA20, R:R vẫn tốt). Khi đó entry_low = entry_high = giá hiện tại.
   * "limit" = chờ giá chạm vùng. Chỉ dùng khi vùng vào cách giá hiện tại tối đa ~1 ATR của khung đó, đủ khả năng khớp trong valid_hours.
   * Không đặt toàn bộ đề xuất là limit chờ hồi nếu xu hướng đang mạnh — giá có thể chạy luôn mà không hồi.
-- Vùng vào lệnh (entry_low..entry_high) rộng không quá 0.6% giá, nằm trong phạm vi ±5% giá hiện tại.
+- Vùng vào lệnh (entry_low..entry_high) rộng không quá 0.6% giá (khung lớn được nới tới 0.4 ATR), nằm trong phạm vi ±5% giá hiện tại.
 - valid_hours: thời gian chờ khớp hợp lý theo khung (5m: 1–2h, 15m: 2–6h, 1H: 6–24h, 4H: 24–72h).
 - Long: stop_loss < entry_low < entry_high < take_profit_1 <= take_profit_2. Short: ngược lại.
-- Cắt lỗ đặt theo cấu trúc giá/ATR; tỉ lệ R:R tới take_profit_1 tối thiểu 1.2.
+- Cắt lỗ đặt theo cấu trúc giá/ATR, cách giá vào tối thiểu {settings.MIN_SL_ATR:g} ATR của khung đó; tỉ lệ R:R tới take_profit_1 tối thiểu {settings.MIN_RR:g}.
+  Đề xuất không đạt sẽ bị hệ thống loại.
+- Giới hạn danh mục (hệ thống tự thu nhỏ/loại lệnh vượt mức): tổng rủi ro các lệnh mở + chờ tối đa {settings.MAX_TOTAL_RISK_PCT:g}% vốn,
+  tối đa {settings.MAX_SAME_SIDE} lệnh cùng hướng. Đã có nhiều lệnh cùng hướng thì ưu tiên khung có setup tốt nhất, bỏ các khung còn lại.
 - Đòn bẩy 1–{settings.MAX_LEVERAGE}, sao cho nếu dính cắt lỗ thì lỗ không quá 30% ký quỹ.
 - Lệnh ngược xu hướng khung lớn hoặc ngược vĩ mô phải có confidence thấp (<50).
 
@@ -120,8 +126,9 @@ Trả về JSON đúng dạng:
 }}"""
 
 
-def sanitize(s: StrategyIn, price: float) -> tuple[dict | None, str]:
-    """Kiểm tra logic giá và giới hạn rủi ro. Trả (chiến thuật, "") hoặc (None, lý do bị loại)."""
+def sanitize(s: StrategyIn, price: float, atr: float | None = None) -> tuple[dict | None, str]:
+    """Kiểm tra logic giá và giới hạn rủi ro. Trả (chiến thuật, "") hoặc (None, lý do bị loại).
+    atr = ATR(14) tuyệt đối của khung thời gian đề xuất (nếu có) để kiểm tra độ rộng vùng vào / khoảng cắt lỗ."""
     if settings.ENTRY_MODE == "market":
         s.entry_type = "market"
     if s.entry_type == "market":
@@ -129,10 +136,16 @@ def sanitize(s: StrategyIn, price: float) -> tuple[dict | None, str]:
     else:
         lo, hi = sorted([s.entry_low, s.entry_high])
     mid = (lo + hi) / 2
-    if mid <= 0 or abs(mid - price) / price > 0.08:
-        return None, f"vùng vào {lo:,.0f}–{hi:,.0f} cách giá hiện tại quá 8%"
-    if (hi - lo) / mid > 0.015:
-        return None, "vùng vào rộng quá 1.5%"
+    atr_pct = atr / price if atr else 0.0
+    if mid <= 0:
+        return None, "vùng vào không hợp lệ"
+    if s.entry_type != "market":
+        max_dist = max(0.05, 1.5 * atr_pct)  # ±5% giá, nới theo ATR cho khung lớn
+        if abs(mid - price) / price > max_dist:
+            return None, f"vùng vào {lo:,.0f}–{hi:,.0f} cách giá hiện tại quá {max_dist * 100:.1f}%"
+        max_width = max(0.006, 0.4 * atr_pct)  # 0.6% giá, nới theo ATR cho khung lớn
+        if (hi - lo) / mid > max_width:
+            return None, f"vùng vào rộng quá {max_width * 100:.1f}%"
     sl, tp1, tp2 = s.stop_loss, s.take_profit_1, s.take_profit_2
     if s.side == "long":
         if not (sl < lo and tp1 > hi):
@@ -145,6 +158,11 @@ def sanitize(s: StrategyIn, price: float) -> tuple[dict | None, str]:
     risk = abs(mid - sl) / mid
     if risk < 0.0008:
         return None, "cắt lỗ quá sát giá vào (< 0.08%)"
+    if atr and abs(mid - sl) < settings.MIN_SL_ATR * atr:
+        return None, f"cắt lỗ quá sát: {abs(mid - sl):,.0f} < {settings.MIN_SL_ATR:g} ATR ({settings.MIN_SL_ATR * atr:,.0f}) — dễ bị quét bởi nhiễu giá"
+    rr = abs(tp1 - mid) / abs(mid - sl)
+    if rr < settings.MIN_RR - 1e-9:
+        return None, f"R:R tới TP1 chỉ {rr:.2f} (< {settings.MIN_RR:g})"
     lev = max(1, min(int(s.leverage), settings.MAX_LEVERAGE, int(0.5 / risk) or 1))
     vh = s.valid_hours or DEFAULT_VALID_H[s.timeframe]
     vh = max(0.5, min(vh, 24 * 14))
@@ -191,7 +209,7 @@ async def ai_strategies(candles, price, macro, open_positions, perf, pending=Non
         try:
             st = StrategyIn.model_validate(item)
             tf = st.timeframe
-            s, why = sanitize(st, price)
+            s, why = sanitize(st, price, calc_atr(candles.get(tf) or []))
         except (ValidationError, TypeError, ValueError) as e:
             log.warning("Chiến thuật AI sai định dạng: %s", e)
             s, why = None, "AI trả sai định dạng dữ liệu"
@@ -250,7 +268,7 @@ def rule_strategies(candles, price, macro) -> tuple[str, list[dict], dict]:
                 f"RSI(14) = {rsi_v}",
             ],
         )
-        r, why = sanitize(st, price)
+        r, why = sanitize(st, price, a)
         if r:
             out.append(r)
             decisions[tf] = {"action": "trade", "reason": f"xu hướng {s['trend']}, EMA20 {'trên' if up else 'dưới'} EMA50"}

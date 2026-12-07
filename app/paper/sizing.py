@@ -52,3 +52,34 @@ def size_position(s: dict, equity: float, free: float) -> dict:
         risk_pct=round(risk_usdt / equity * 100, 2) if equity > 0 else None,
     )
     return s
+
+
+def risk_of(s: dict) -> float:
+    """USDT sẽ mất nếu lệnh dính SL. Lệnh đã chốt TP1 (SL về hoà vốn) coi như không còn rủi ro."""
+    if s["status"] == "open":
+        return 0.0 if s.get("tp1_hit") else (s.get("risk_usdt") or 0.0) * (s.get("remaining") or 1.0)
+    return s.get("risk_usdt") or 0.0
+
+
+def apply_risk_budget(s: dict, equity: float, others: list[dict]) -> str | None:
+    """Giữ tổng rủi ro danh mục trong giới hạn. `others` = các lệnh đang mở + đang chờ được tính.
+    Trả None nếu chấp nhận (có thể đã thu nhỏ lệnh `s`), hoặc chuỗi lý do nếu phải loại."""
+    same = sum(1 for o in others if o["side"] == s["side"] and (o["status"] == "pending" or not o.get("tp1_hit")))
+    if same >= settings.MAX_SAME_SIDE:
+        return f"đã có {same} lệnh {s['side'].upper()} (tối đa {settings.MAX_SAME_SIDE} lệnh cùng hướng)"
+    cap = equity * settings.MAX_TOTAL_RISK_PCT / 100
+    left = cap - sum(risk_of(o) for o in others)
+    risk = s.get("risk_usdt") or 0.0
+    if risk <= left or risk <= 0:
+        return None
+    if left < 0.25 * risk:  # ngân sách còn lại quá nhỏ, vào lệnh teo tóp không đáng
+        return f"tổng rủi ro đã gần chạm trần {settings.MAX_TOTAL_RISK_PCT:g}% vốn (còn {max(left, 0):.2f} USDT)"
+    ratio = left / risk
+    new_margin = round(max(s["margin"] * ratio, 0.5), 2)
+    ratio = new_margin / s["margin"]
+    s.update(
+        margin=new_margin,
+        risk_usdt=round(risk * ratio, 2),
+        risk_pct=round(risk * ratio / equity * 100, 2) if equity > 0 else None,
+    )
+    return None

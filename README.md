@@ -25,6 +25,17 @@ Xoá dữ liệu giả lập: `docker compose down -v`.
 | 3 | Chiến thuật futures (vùng vào, TP1/TP2, SL, đòn bẩy, độ tin cậy, lý do) | Vĩ mô + chỉ báo 5 khung → Gemini, mỗi khi nến 15m đóng |
 | 4 | Lời/lỗ nếu làm theo AI | Giả lập theo giá realtime: khớp khi giá chạm vùng vào, TP1 chốt 50% rồi dời SL về hoà vốn, TP2 chốt hết, tính phí & thanh lý |
 
+**Kiểm tra & rủi ro:** đề xuất bị loại nếu R:R tới TP1 < `MIN_RR`, cắt lỗ < `MIN_SL_ATR` ATR, hoặc vùng vào quá rộng/xa giá.
+Tổng rủi ro các lệnh mở + chờ bị giới hạn `MAX_TOTAL_RISK_PCT`% vốn và tối đa `MAX_SAME_SIDE` lệnh cùng hướng (lệnh đã chốt TP1 không tính).
+
+**Độ thực tế giả lập:** có trượt giá (`SLIPPAGE`) cho lệnh market/cắt lỗ/hết hạn, TP khớp đúng mức limit, tính funding mỗi 8h
+(00/08/16h UTC), và khi mất kết nối/khởi động lại sẽ dò lại bằng nến 5m để không bỏ sót SL/TP (trong một nến giả định điểm bất lợi xảy ra trước).
+
+**Hiệu suất & baseline:** mục 04 có bảng so sánh theo khung giữa AI (giả lập đang chạy) và baseline backtest —
+bộ quy tắc EMA/ATR chạy trên nến lịch sử OKX bằng chính engine giả lập (nút "Chạy backtest", ~20–60s).
+Chỉ số dùng R (lời/lỗ ÷ tiền rủi ro) nên so sánh được dù cỡ vị thế khác nhau. Thống kê theo khung/hướng/confidence cũng được
+đưa vào prompt (kèm cỡ mẫu n) để AI hạ rủi ro ở nhóm đang thua. Nếu AI không vượt baseline, AI chưa tạo thêm giá trị.
+
 Không có `GEMINI_API_KEY` → app vẫn chạy, chiến thuật được tạo bằng bộ quy tắc kỹ thuật (EMA/ATR).
 Nếu Gemini lỗi hoặc hết quota → tự dùng bộ quy tắc cho lượt đó.
 
@@ -43,6 +54,8 @@ app/
     macro_ai.py        Chức năng 2
     strategy_ai.py     Chức năng 3 + kiểm tra logic giá + bộ quy tắc dự phòng
   paper/engine.py      Chức năng 4 (giả lập lệnh)
+  paper/sizing.py      Tính ký quỹ theo rủi ro + giới hạn rủi ro danh mục
+  backtest.py          Baseline backtest bộ quy tắc trên nến lịch sử
   paper/stats.py       Win rate, profit factor, drawdown, đường vốn
   db.py                SQLite (volume btc_data)
 web/                   index.html, app.js (lightweight-charts), styles.css
@@ -51,6 +64,7 @@ web/                   index.html, app.js (lightweight-charts), styles.css
 ## API
 
 - `GET /api/candles?bar=1H` · `GET /api/state` · `GET /api/health`
+- `POST /api/backtest` (chạy nền; kết quả nằm trong `/api/state` → `backtest`)
 - `POST /api/strategies/refresh` (giãn cách 60s) · `POST /api/macro/refresh` (giãn cách 120s)
 
 ## Model Gemini
@@ -64,3 +78,9 @@ Mặc định ~2 lượt/30 phút (vĩ mô) + 4 lượt/giờ (chiến thuật) 
 Nếu gặp lỗi 429, tăng `MACRO_INTERVAL_MIN` / `STRATEGY_INTERVAL_MIN` trong `.env`.
 
 > Công cụ thử nghiệm, không phải lời khuyên đầu tư.
+
+## Test
+
+```bash
+pip install pytest && python -m pytest tests -q
+```

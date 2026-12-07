@@ -33,11 +33,11 @@ STRAT_COLS = [
     "batch_id", "created_at", "source", "market_view", "name", "timeframe", "side",
     "entry_low", "entry_high", "tp1", "tp2", "sl", "init_sl", "leverage", "confidence",
     "valid_until", "reasons", "margin", "status", "entry_price", "opened_at", "closed_at",
-    "exit_price", "remaining", "realized", "fees", "tp1_hit", "result", "entry_type", "risk_pct", "risk_usdt",
+    "exit_price", "remaining", "realized", "fees", "tp1_hit", "result", "entry_type", "risk_pct", "risk_usdt", "funding",
 ]
 MUTABLE_COLS = [
     "sl", "status", "margin", "leverage", "risk_pct", "risk_usdt", "entry_price", "opened_at", "closed_at", "exit_price",
-    "remaining", "realized", "fees", "tp1_hit", "result",
+    "remaining", "realized", "fees", "funding", "tp1_hit", "result",
 ]
 
 
@@ -50,7 +50,7 @@ class DB:
         cols = {r[1] for r in self.conn.execute("PRAGMA table_info(strategies)")}
         if "entry_type" not in cols:
             self.conn.execute("ALTER TABLE strategies ADD COLUMN entry_type TEXT DEFAULT 'limit'")
-        for col in ("risk_pct", "risk_usdt"):
+        for col in ("risk_pct", "risk_usdt", "funding"):
             if col not in cols:
                 self.conn.execute(f"ALTER TABLE strategies ADD COLUMN {col} REAL")
         self.conn.commit()

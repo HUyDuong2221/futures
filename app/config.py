@@ -50,6 +50,14 @@ class Settings:
     if ENTRY_MODE not in ("ai", "market"):
         ENTRY_MODE = "ai"
 
+    # --- kiểm tra chiến thuật & quản trị rủi ro danh mục (chỉ cấu hình bằng .env)
+    MIN_RR = _num("MIN_RR", 1.2)                       # R:R tối thiểu tới TP1
+    MIN_SL_ATR = _num("MIN_SL_ATR", 0.5)               # cắt lỗ tối thiểu theo ATR của khung
+    MAX_TOTAL_RISK_PCT = _num("MAX_TOTAL_RISK_PCT", 5.0)  # tổng rủi ro các lệnh mở + chờ, % vốn
+    MAX_SAME_SIDE = int(_num("MAX_SAME_SIDE", 3))      # số lệnh tối đa cùng hướng
+    # --- độ thực tế của giả lập
+    SLIPPAGE = _num("SLIPPAGE", 0.0002)                # trượt giá khi vào market / cắt lỗ / hết hạn (0.02%)
+
     RSS_FEEDS = [u.strip() for u in os.getenv("RSS_FEEDS", "").split(",") if u.strip()] or DEFAULT_FEEDS
     DB_PATH = os.getenv("DB_PATH", "data/app.db")
 

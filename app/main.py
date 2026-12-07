@@ -83,6 +83,14 @@ async def refresh_macro():
     return {"ok": True, "message": "Đang cập nhật tin tức & nhận định vĩ mô…"}
 
 
+@app.post("/api/backtest")
+async def run_backtest():
+    if svc.bt_lock.locked():
+        return JSONResponse({"ok": False, "message": "Backtest đang chạy…"}, status_code=429)
+    asyncio.create_task(svc.run_backtest())
+    return {"ok": True, "message": "Đang chạy backtest bộ quy tắc trên dữ liệu lịch sử (khoảng 30–60 giây)…"}
+
+
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
     await ws.accept()
